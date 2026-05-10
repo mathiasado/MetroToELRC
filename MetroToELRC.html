@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes, viewport-fit=cover">
+  <title>Metrolist → LRC Enhanced</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    body {
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      background: #1a1a2e;
+      color: #e0e0e0;
+      padding: 16px;
+      max-width: 720px;
+      margin: 0 auto;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    h1 {
+      font-size: 1.6rem;
+      text-align: center;
+      color: #f0c040;
+      margin-bottom: 4px;
+    }
+    label {
+      font-weight: 500;
+      margin-top: 6px;
+      display: block;
+      color: #c0c0d0;
+      font-size: 0.95rem;
+    }
+    textarea {
+      width: 100%;
+      height: 220px;
+      background: #16213e;
+      border: 1px solid #334;
+      border-radius: 12px;
+      color: #f0f0f0;
+      padding: 12px;
+      font-family: 'JetBrains Mono', 'Fira Code', monospace;
+      font-size: 0.85rem;
+      resize: vertical;
+      outline: none;
+      transition: border 0.2s;
+    }
+    textarea:focus {
+      border-color: #f0c040;
+    }
+    .button-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin: 4px 0 8px;
+    }
+    button {
+      flex: 1 1 auto;
+      background: #f0c040;
+      border: none;
+      border-radius: 12px;
+      padding: 12px 8px;
+      font-weight: 600;
+      font-size: 0.95rem;
+      color: #1a1a2e;
+      cursor: pointer;
+      transition: background 0.2s, transform 0.1s;
+      box-shadow: 0 4px 8px rgba(0,0,0,0.2);
+      min-width: 90px;
+    }
+    button:active {
+      transform: scale(0.96);
+      background: #dab030;
+    }
+    button.secondary {
+      background: #2e2e42;
+      color: #ddd;
+    }
+    button.secondary:active {
+      background: #3c3c52;
+    }
+    #output {
+      height: 260px;
+    }
+    .info {
+      font-size: 0.8rem;
+      color: #9090a0;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <h1>🎤 Metrolist → LRC Enhanced</h1>
+  <label for="input">📋 Pega el contenido Metrolist (con bloques &lt;...&gt;):</label>
+  <textarea id="input" placeholder="[00:15.42]So here I am once again...
+<So:15.424:15.802|here:15.802:16.102|...>"></textarea>
+  
+  <div class="button-row">
+    <button id="convertBtn">✨ Convertir</button>
+    <button id="exampleBtn" class="secondary">📄 Cargar ejemplo</button>
+    <button id="clearBtn" class="secondary">🧹 Limpiar</button>
+  </div>
+  
+  <label for="output">✅ Resultado ELRC:</label>
+  <textarea id="output" readonly placeholder="Aquí aparecerá la letra convertida..."></textarea>
+  
+  <div class="button-row">
+    <button id="copyBtn" class="secondary">📋 Copiar resultado</button>
+  </div>
+  <div class="info">Pega el contenido, convierte y copia. Funciona sin conexión.</div>
+
+  <script>
+    (function() {
+      const inputEl = document.getElementById('input');
+      const outputEl = document.getElementById('output');
+      const convertBtn = document.getElementById('convertBtn');
+      const exampleBtn = document.getElementById('exampleBtn');
+      const clearBtn = document.getElementById('clearBtn');
+      const copyBtn = document.getElementById('copyBtn');
+
+      // --- Funciones de utilidad ---
+      function formatTime(seconds) {
+        const totalMillis = Math.round(seconds * 1000);
+        const mins = Math.floor(totalMillis / 60000);
+        const remainder = totalMillis % 60000;
+        const secs = Math.floor(remainder / 1000);
+        const millis = remainder % 1000;
+        return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(millis).padStart(3, '0')}`;
+      }
+
+      function extractText(rest) {
+        if (rest.includes('{bg}')) {
+          const afterBg = rest.replace('{bg}', '').trim();
+          const match = afterBg.match(/\(([^)]*)\)/);
+          return match ? match[1] : afterBg;
+        }
+        return rest.trim();
+      }
+
+      function parseBlock(blockStr, text, type) {
+        const inner = blockStr.replace(/^<|>$/g, '').trim();
+        if (!inner) return [];
+        const items = inner.split('|');
+        const pieces = items.map(item => {
+          const parts = item.split(':');
+          const rawWord = parts.slice(0, -2).join(':');
+          const start = parseFloat(parts[parts.length - 2]);
+          const end = parseFloat(parts[parts.length - 1]);
+          return { rawWord, start, end };
+        });
+
+        if (type === 'bg') {
+          const cleanPieces = pieces.map(p => ({
+            ...p,
+            word: p.rawWord.replace(/^\(|\)$/g, '')
+          }));
+          const cleanConcat = cleanPieces.map(p => p.word).join('');
+          const textNoSpaces = text.replace(/\s/g, '');
+          if (cleanConcat === textNoSpaces) {
+            return cleanPieces;
+          }
+        }
+        return pieces.map(p => ({ ...p, word: p.rawWord }));
+      }
+
+      function formatELRC(text, pieces) {
+        let output = '';
+        let pieceIdx = 0;
+        let charIdx = 0;
+
+        for (let i = 0; i < text.length; i++) {
+          const ch = text[i];
+          if (ch === ' ') {
+            output += ' ';
+            continue;
+          }
+          if (pieceIdx >= pieces.length) break;
+          const piece = pieces[pieceIdx];
+          if (charIdx === 0) {
+            output += `<${formatTime(piece.start)}>${ch}`;
+          } else {
+            output += ch;
+          }
+          charIdx++;
+          if (charIdx === piece.word.length) {
+            if (pieceIdx < pieces.length - 1) {
+              const next = pieces[pieceIdx + 1];
+              if (Math.abs(piece.end - next.start) > 0.001) {
+                output += `<${formatTime(piece.end)}>`;
+              }
+            }
+            pieceIdx++;
+            charIdx = 0;
+          }
+        }
+        if (pieces.length > 0) {
+          const last = pieces[pieces.length - 1];
+          output += ` <${formatTime(last.end)}>`;
+        }
+        return output;
+      }
+
+      // --- Conversión principal ---
+      function convert(inputText) {
+        const lines = inputText.split(/\r?\n/);
+        const pending = [];
+        const outputLines = [];
+
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line) continue;
+
+          if (line.startsWith('[')) {
+            const closeBracket = line.indexOf(']');
+            if (closeBracket === -1) continue;
+            const rest = line.substring(closeBracket + 1);
+            const type = rest.includes('{bg}') ? 'bg' : 'normal';
+            const text = extractText(rest);
+            if (text.length > 0) {
+              pending.push({ text, type });
+            }
+          } else if (line.startsWith('<')) {
+            if (pending.length === 0) continue;
+            const entry = pending.shift();
+            const pieces = parseBlock(line, entry.text, entry.type);
+            if (pieces.length === 0) continue;
+
+            const formatted = formatELRC(entry.text, pieces);
+            const firstStart = formatTime(pieces[0].start);
+
+            if (entry.type === 'normal') {
+              outputLines.push(`[${firstStart}]v1:${formatted}`);
+            } else {
+              outputLines.push(`[bg:${formatted}]`);
+            }
+          }
+        }
+        return outputLines.join('\n');
+      }
+
+      // --- Eventos ---
+      convertBtn.addEventListener('click', () => {
+        const input = inputEl.value;
+        if (!input.trim()) {
+          alert('Por favor pega el contenido Metrolist primero.');
+          return;
+        }
+        const result = convert(input);
+        outputEl.value = result;
+      });
+
+      exampleBtn.addEventListener('click', () => {
+        inputEl.value = `[00:15.42]So here I am once again, feel no good
+<So:15.424:15.802|here:15.802:16.102|I:16.102:16.493|am:16.493:16.988|once:16.988:17.41|again,:17.41:18.134|feel:18.134:18.466|no:18.466:18.757|good:18.757:19.825>
+[00:20.17]I must be out of excuses, I knew I would
+<I:20.179:20.447|must:20.447:20.769|be:20.769:21.069|out:21.069:21.423|of:21.423:21.624|excuses,:21.624:22.683|I:22.683:22.818|knew:22.818:23.157|I:23.157:23.689|would:23.689:24.237>
+[00:37.02]I tell myself I'm only human
+<I:37.025:37.296|tell:37.296:37.632|myself:37.632:38.149|I'm:38.149:38.592|on:38.592:39.872|ly:39.872:40.171|hu:40.171:40.557|man:40.557:42.094>
+[02:46.07]I know what's coming, ain't so shocking
+[02:46.07]{bg}(I know it's)
+<I:166.075:167.211|know:167.211:167.478|what's:167.478:167.729|coming,:167.729:168.294|ain't:168.294:168.561|so:168.561:168.827|shocking:168.827:169.358>
+<(I:166.078:167.206|know:167.206:167.683|it's):168.323:169.051>`;
+        outputEl.value = '';
+      });
+
+      clearBtn.addEventListener('click', () => {
+        inputEl.value = '';
+        outputEl.value = '';
+      });
+
+      copyBtn.addEventListener('click', () => {
+        const output = outputEl.value;
+        if (!output.trim()) {
+          alert('No hay resultado para copiar.');
+          return;
+        }
+        navigator.clipboard.writeText(output).then(() => {
+          alert('Resultado copiado al portapapeles ✅');
+        }).catch(() => {
+          alert('Error al copiar. Selecciona el texto manualmente.');
+        });
+      });
+
+      // Cargar ejemplo inicialmente para mostrar funcionamiento
+      window.addEventListener('DOMContentLoaded', () => {
+        exampleBtn.click();
+      });
+    })();
+  </script>
+</body>
+</html>
